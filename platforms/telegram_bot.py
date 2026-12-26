@@ -221,10 +221,13 @@ async def send_outbox(update: Update, ctx: agent_context.Ctx):
                     await update.message.reply_document(document=f, filename=os.path.basename(item["path"]),
                                                         caption=item.get("caption"))
                 elif item["kind"] == "video":
-                    await update.message.reply_video(
+                    sent = await update.message.reply_video(
                         video=f, duration=item.get("duration") or None, width=item.get("width") or None,
-                        height=item.get("height") or None, supports_streaming=True,
+                        height=item.get("height") or None, supports_streaming=True, caption=item.get("caption"),
                         read_timeout=300, write_timeout=300)
+                    more = item.get("caption_more") or ""
+                    for i in range(0, len(more), 4000):   # a long post's full text, right under the video
+                        await sent.reply_text(more[i:i + 4000], disable_web_page_preview=True)
                 else:
                     await update.message.reply_photo(photo=f, read_timeout=120, write_timeout=120)
         except Exception as e:
@@ -1143,7 +1146,8 @@ async def download_link(update: Update, context: ContextTypes.DEFAULT_TYPE, url:
         await status.edit_text(f"Something went wrong: {str(e)[:200]}")
         return
     await status.edit_text(f"Uploading {result['size_mb']} MB...")
-    ctx = agent_context.Ctx(outbox=[{"kind": "video", **result}])
+    caption, more = downloader.caption_for(result, url)
+    ctx = agent_context.Ctx(outbox=[{"kind": "video", **result, "caption": caption, "caption_more": more}])
     await send_outbox(update, ctx)
     try:
         await status.delete()

@@ -186,6 +186,68 @@ class RealDownload(unittest.TestCase):
         self.assertLessEqual(path.stat().st_size, 2 * MB)
 
 
+class Captions(unittest.TestCase):
+    X = "https://x.com/thetatvaindia/status/2136718980069171313?2N=nHbUt0MG697w"
+    IG = "https://www.instagram.com/reel/DfR4SS9OC2G/?hvrq=MTZ4dm54Njg1Zm9keg=="
+
+    def test_x_post_text_handle_and_clean_link(self):
+        info = {"description": "Big news for Indian esports &amp; creators \U0001F525 https://t.co/AbC123xyz",
+                "uploader": "The Tatva", "uploader_id": "thetatvaindia"}
+        result = {**info, "handle": downloader._handle(info, self.X)}
+        cap, more = downloader.caption_for(result, self.X)
+        self.assertEqual(cap, "Big news for Indian esports & creators \U0001F525\n\n"
+                              "@thetatvaindia · https://x.com/thetatvaindia/status/2136718980069171313")
+        self.assertEqual(more, "")
+
+    def test_instagram_uses_username_not_number(self):
+        info = {"description": "Scrims recap 🎮 #bgmi", "uploader": "Some Name", "uploader_id": "2815873",
+                "channel": "letsgrowesports"}
+        self.assertEqual(downloader._handle(info, self.IG), "letsgrowesports")
+        cap, _ = downloader.caption_for({**info, "handle": "letsgrowesports"}, self.IG)
+        self.assertTrue(cap.endswith("@letsgrowesports · https://www.instagram.com/reel/DfR4SS9OC2G/"), cap)
+
+    def test_long_caption_goes_in_its_own_message(self):
+        text = "word " * 400          # ~2000 characters: over Telegram's 1024 limit for captions
+        cap, more = downloader.caption_for({"description": text, "handle": "someone"}, self.IG)
+        self.assertEqual(cap, "@someone · https://www.instagram.com/reel/DfR4SS9OC2G/")
+        self.assertTrue(more.startswith("word word") and more.endswith(cap))
+
+    def test_emoji_count_double_for_the_limit(self):
+        cap, more = downloader.caption_for({"description": "\U0001F525" * 600, "handle": "a"}, self.IG)
+        self.assertEqual(more[:2], "\U0001F525\U0001F525")   # 600 emoji = 1200 Telegram characters: split
+        self.assertNotIn("\U0001F525", cap)
+
+    def test_no_text_just_credit(self):
+        cap, more = downloader.caption_for({"description": "", "uploader": "Someone Name"}, self.IG)
+        self.assertEqual((cap, more), ("Someone Name · https://www.instagram.com/reel/DfR4SS9OC2G/", ""))
+
+
+class ChannelSync(unittest.TestCase):
+    def test_overlapping_run_is_skipped(self):
+        from core import channels
+        self.assertTrue(channels._sync_running.acquire(blocking=False))
+        try:
+            self.assertEqual(channels.sync(), {"skipped": True})
+        finally:
+            channels._sync_running.release()
+
+    def test_alert_only_after_three_failures_in_a_row(self):
+        from unittest import mock
+        from core import alerts, channels, store
+        sent = []
+        channels._fails.clear()
+        with mock.patch.object(channels, "sync_joined", side_effect=Exception("database is locked")), \
+                mock.patch.object(channels, "sync_public", return_value=0), \
+                mock.patch.object(store, "kv_set", lambda *a, **k: None), \
+                mock.patch.object(alerts, "notify", lambda key, text, *a: sent.append(text)):
+            channels.sync()
+            channels.sync()
+            self.assertEqual(sent, [])
+            channels.sync()
+        self.assertEqual(len(sent), 1)
+        self.assertIn("keeps failing", sent[0])
+
+
 class OwnerOnly(unittest.TestCase):
     def test_tool_hidden_from_other_people(self):
         from core import tools

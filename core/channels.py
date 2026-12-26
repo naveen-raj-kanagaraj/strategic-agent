@@ -14,6 +14,7 @@ briefings, user briefs and live updates read from there.
 import asyncio
 import os
 import re
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -270,17 +271,34 @@ def sync_joined() -> int:
     return asyncio.run(run())
 
 
+_sync_running = threading.Lock()
+_fails = {}   # consecutive failures per kind
+
+
 def sync() -> dict:
-    out = {"joined": 0, "public": 0}
-    for key, fn in (("joined", sync_joined), ("public", sync_public)):
-        try:
-            out[key] = fn()
-        except Exception as e:
-            print(f"Channel sync ({key}) failed: {str(e)[:200]}")
-            from core import alerts
-            alerts.notify(f"chsync:{key}", f"Reading Telegram channels ({key}) failed: {str(e)[:150]}", 360)
-    store.kv_set("tg_sync_at", time.time())
-    return out
+    """Read new posts. Runs are scheduled every few minutes in a thread pool; a slow run used to overlap the next one,
+    and two Telegram clients on the same login file fail with "database is locked". Now an overlapping run is
+    skipped, and you're only alerted when reading fails 3 times in a row (not for one-off network blips)."""
+    if not _sync_running.acquire(blocking=False):
+        print("Channel sync skipped: the previous one is still running")
+        return {"skipped": True}
+    try:
+        out = {"joined": 0, "public": 0}
+        for key, fn in (("joined", sync_joined), ("public", sync_public)):
+            try:
+                out[key] = fn()
+                _fails[key] = 0
+            except Exception as e:
+                _fails[key] = _fails.get(key, 0) + 1
+                print(f"Channel sync ({key}) failed ({_fails[key]} in a row): {str(e)[:200]}")
+                if _fails[key] >= 3:
+                    from core import alerts
+                    alerts.notify(f"chsync:{key}", f"Reading Telegram channels ({key}) keeps failing: {str(e)[:150]}",
+                                  24 * 60)
+        store.kv_set("tg_sync_at", time.time())
+        return out
+    finally:
+        _sync_running.release()
 
 
 # ---------- what each person sees ----------

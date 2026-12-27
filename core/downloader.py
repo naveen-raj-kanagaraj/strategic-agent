@@ -184,21 +184,25 @@ def _x_fallback(url: str, out_dir: str):
     return None
 
 
-def _handle(info: dict, url: str) -> str:
-    """The poster's @username. On Instagram uploader_id is a number and the username is in `channel`."""
-    for key in (("channel", "uploader_id") if "instagram.com" in url else ("uploader_id", "channel")):
-        h = str(info.get(key) or "").lstrip("@").strip()
-        if h and not h.isdigit() and " " not in h:
-            return h
-    return ""
+_LINK = re.compile(r"(?:https?://|www\.)[^\s)\]>]+"                               # full links
+                   r"|(?<![\w@.])(?:[\w-]+\.)+[a-z]{2,}/[^\s)\]>]*"                # linktr.ee/name, youtu.be/xyz
+                   r"|(?<![\w@.])(?:[\w-]+\.)+(?:com|net|org|gg|io|tv|co\.in)\b",   # letsgrowesports.com
+                   re.I)
 
 
-def clean_link(url: str) -> str:
-    """The post link without share-tracking junk (?a=..., ?igsh=...)."""
-    url = (url or "").strip()
-    if re.search(r"(x|twitter|instagram|tiktok|threads)\.(com|net)/", url):
-        url = url.split("#")[0].split("?")[0]
-    return url
+def strip_links(text: str) -> str:
+    """The post's text with every link taken out, along with labels left with nothing to point at ("Instagram:")."""
+    out = []
+    for line in text.split("\n"):
+        bare = _LINK.sub("", line)
+        if bare != line:
+            bare = re.sub(r"\(\s*\)|\[\s*\]|<\s*>", "", bare)
+            bare = re.sub(r"[ \t]{2,}", " ", bare).strip()
+            if not re.search(r"\w", bare) or (bare.endswith((":", "-")) and len(bare.split()) <= 3):
+                continue
+            bare = re.sub(r"\s*[:\-|]+$", "", bare)
+        out.append(bare)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
 def _tg_len(s: str) -> int:
@@ -208,19 +212,14 @@ def _tg_len(s: str) -> int:
 CAPTION_LIMIT = 1024   # Telegram's limit for a bot's media caption
 
 
-def caption_for(result: dict, url: str) -> tuple:
-    """(caption for the video, rest to send as a follow-up message or "").
-    The caption is the post's own text, then "@handle · link". If that won't fit in 1024 characters, the video
-    carries the credit line and the full text follows as its own message, so nothing is cut off."""
-    text = html.unescape((result.get("description") or "").strip())
-    if re.search(r"(x|twitter)\.com/", url or ""):
-        text = re.sub(r"(\s*https://t\.co/\w+)+\s*$", "", text)   # the trailing link X adds for the video itself
-    who = f"@{result['handle']}" if result.get("handle") else (result.get("uploader") or "")
-    credit = " · ".join(x for x in (who, clean_link(url)) if x)
-    full = f"{text}\n\n{credit}".strip() if text else credit
-    if _tg_len(full) <= CAPTION_LIMIT:
-        return full, ""
-    return credit[:CAPTION_LIMIT], full
+def caption_for(result: dict) -> tuple:
+    """(caption for the video, text to send as a follow-up message or "").
+    Only the post's own text: no links, no credit line (owner, 26 Dec). Over 1024 characters, the video goes
+    without a caption and the full text follows as its own message, so nothing is cut off."""
+    text = strip_links(html.unescape((result.get("description") or "").strip()))
+    if _tg_len(text) <= CAPTION_LIMIT:
+        return text, ""
+    return "", text
 
 
 def _size(f: dict, duration: float):
@@ -437,7 +436,6 @@ def download_video(url: str) -> dict:
         "size_mb": round(size / 1048576, 1),
         "description": (info.get("description") or "")[:4000],
         "uploader": info.get("uploader") or "",
-        "handle": _handle(info, url),
     }
 
 

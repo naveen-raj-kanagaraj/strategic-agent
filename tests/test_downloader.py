@@ -187,39 +187,33 @@ class RealDownload(unittest.TestCase):
 
 
 class Captions(unittest.TestCase):
-    X = "https://x.com/thetatvaindia/status/2136718980069171313?2N=nHbUt0MG697w"
-    IG = "https://www.instagram.com/reel/DfR4SS9OC2G/?hvrq=MTZ4dm54Njg1Zm9keg=="
+    def cap(self, text, **info):
+        return downloader.caption_for({"description": text, "uploader": "Some Name", **info})
 
-    def test_x_post_text_handle_and_clean_link(self):
-        info = {"description": "Big news for Indian esports &amp; creators \U0001F525 https://t.co/AbC123xyz",
-                "uploader": "The Tatva", "uploader_id": "thetatvaindia"}
-        result = {**info, "handle": downloader._handle(info, self.X)}
-        cap, more = downloader.caption_for(result, self.X)
-        self.assertEqual(cap, "Big news for Indian esports & creators \U0001F525\n\n"
-                              "@thetatvaindia · https://x.com/thetatvaindia/status/2136718980069171313")
-        self.assertEqual(more, "")
+    def test_only_the_post_text(self):
+        self.assertEqual(self.cap("Big news for Indian esports &amp; creators \U0001F525 https://t.co/AbC123xyz"),
+                         ("Big news for Indian esports & creators \U0001F525", ""))
 
-    def test_instagram_uses_username_not_number(self):
-        info = {"description": "Scrims recap 🎮 #bgmi", "uploader": "Some Name", "uploader_id": "2815873",
-                "channel": "letsgrowesports"}
-        self.assertEqual(downloader._handle(info, self.IG), "letsgrowesports")
-        cap, _ = downloader.caption_for({**info, "handle": "letsgrowesports"}, self.IG)
-        self.assertTrue(cap.endswith("@letsgrowesports · https://www.instagram.com/reel/DfR4SS9OC2G/"), cap)
+    def test_links_inside_the_text_go_too(self):
+        cap, _ = self.cap("Finals today (https://a.co/x) at 6.30 PM\n\nInstagram: https://instagram.com/lge\n"
+                          "Watch the full match here: youtu.be/abc\nwww.site.in\nlinktr.ee/lge\nMore on letsgrowesports.com\n"
+                          "\n#bgmi @lge_official")
+        self.assertEqual(cap, "Finals today at 6.30 PM\n\nWatch the full match here\nMore on\n\n#bgmi @lge_official")
+
+    def test_text_without_links_is_untouched(self):
+        text = "Score: 3-2...what a game.Next up: v2.0 / 24-7  grind\n\nmail me@site.com -"
+        self.assertEqual(self.cap(text), (text, ""))
 
     def test_long_caption_goes_in_its_own_message(self):
-        text = "word " * 400          # ~2000 characters: over Telegram's 1024 limit for captions
-        cap, more = downloader.caption_for({"description": text, "handle": "someone"}, self.IG)
-        self.assertEqual(cap, "@someone · https://www.instagram.com/reel/DfR4SS9OC2G/")
-        self.assertTrue(more.startswith("word word") and more.endswith(cap))
+        text = ("word " * 400).strip()   # ~2000 characters: over Telegram's 1024 limit for captions
+        self.assertEqual(self.cap(text + " https://t.co/abc"), ("", text))
 
     def test_emoji_count_double_for_the_limit(self):
-        cap, more = downloader.caption_for({"description": "\U0001F525" * 600, "handle": "a"}, self.IG)
-        self.assertEqual(more[:2], "\U0001F525\U0001F525")   # 600 emoji = 1200 Telegram characters: split
-        self.assertNotIn("\U0001F525", cap)
+        self.assertEqual(self.cap("\U0001F525" * 600), ("", "\U0001F525" * 600))   # 1200 Telegram characters
 
-    def test_no_text_just_credit(self):
-        cap, more = downloader.caption_for({"description": "", "uploader": "Someone Name"}, self.IG)
-        self.assertEqual((cap, more), ("Someone Name · https://www.instagram.com/reel/DfR4SS9OC2G/", ""))
+    def test_no_text_no_caption(self):
+        self.assertEqual(self.cap(""), ("", ""))
+        self.assertEqual(self.cap("https://t.co/abc"), ("", ""))
 
 
 class ChannelSync(unittest.TestCase):

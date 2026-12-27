@@ -1146,7 +1146,7 @@ async def download_link(update: Update, context: ContextTypes.DEFAULT_TYPE, url:
         await status.edit_text(f"Something went wrong: {str(e)[:200]}")
         return
     await status.edit_text(f"Uploading {result['size_mb']} MB...")
-    caption, more = downloader.caption_for(result, url)
+    caption, more = downloader.caption_for(result)
     ctx = agent_context.Ctx(outbox=[{"kind": "video", **result, "caption": caption, "caption_more": more}])
     await send_outbox(update, ctx)
     try:
